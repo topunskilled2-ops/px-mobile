@@ -123,7 +123,7 @@
 <script>
 (() => {
   const STORAGE_KEY = 'px_device_aes_key_v1';
-  const PAYLOAD_URL = './payload.bin?v=059';
+  const PAYLOAD_URL = './payload.bin?v=062';
 
   const card = document.getElementById('gateCard');
   const form = document.getElementById('loginForm');
@@ -134,6 +134,7 @@
   const loaderWrap = document.getElementById('loaderWrap');
   const loaderTxt = document.getElementById('loaderTxt');
   const gateSub = document.getElementById('gateSub');
+  if (gateSub) gateSub.textContent = 'Личный доступ · v0.6.2';
 
   let cachedPayload = null;
 
@@ -210,9 +211,16 @@
     try { savedB64 = localStorage.getItem(STORAGE_KEY); } catch (_) {}
     if (!savedB64 || !window.crypto || !crypto.subtle) return;
 
-    showLoader(true, 'Авто-вход · загрузка Project X...');
+    showLoader(true, 'Авто-вход · загрузка v0.6.2...');
+    let payload;
     try {
-      const payload = await loadPayload();
+      payload = await loadPayload();
+    } catch (netErr) {
+      showLoader(false);
+      setStatus('Сеть недоступна (' + (netErr && netErr.message ? netErr.message : 'ошибка') + ') — нажмите ВОЙТИ', true);
+      return;
+    }
+    try {
       const rawKey = b64ToBytes(savedB64);
       const aesKey = await crypto.subtle.importKey('raw', rawKey, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
       const html = await decryptWithKey(aesKey, payload);
@@ -236,9 +244,18 @@
       return;
     }
     btnEnter.disabled = true;
+    setStatus('Загрузка v0.6.2...');
+    let payload;
+    try {
+      payload = await loadPayload();
+    } catch (netErr) {
+      btnEnter.disabled = false;
+      setStatus('Ошибка сети: ' + (netErr && netErr.message ? netErr.message : 'проверьте интернет'), true);
+      shakeCard();
+      return;
+    }
     setStatus('Проверка пароля...');
     try {
-      const payload = await loadPayload();
       const aesKey = await deriveKeyFromPassword(pass, payload.salt, payload.iters);
       const html = await decryptWithKey(aesKey, payload);
       if (rememberChk.checked) {
@@ -249,7 +266,7 @@
       } else {
         try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
       }
-      showLoader(true, 'Запуск Project X...');
+      showLoader(true, 'Запуск Project X v0.6.2...');
       mountGame(html);
     } catch (_) {
       btnEnter.disabled = false;
