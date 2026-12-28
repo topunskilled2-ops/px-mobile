@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Project X" />
+<meta name="theme-color" content="#020611" />
+<link rel="apple-touch-icon" href="apple-touch-icon.png" />
+<link rel="icon" type="image/png" href="apple-touch-icon.png" />
+<link rel="manifest" href="manifest.json" />
+<title>Project X · Доступ ограничен</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: radial-gradient(circle at 50% 35%, #0c1d36 0%, #040914 55%, #02050c 100%);
+    color: #e2e8f0;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+    display: flex; align-items: center; justify-content: center;
+    overflow: hidden;
+    user-select: none; -webkit-user-select: none;
+  }
+  .card {
+    width: min(90vw, 350px);
+    padding: 26px 22px 22px;
+    border-radius: 18px;
+    background: rgba(10, 18, 34, 0.88);
+    border: 1px solid rgba(125, 211, 252, 0.28);
+    box-shadow: 0 22px 60px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    display: flex; flex-direction: column; align-items: center; gap: 14px;
+    text-align: center;
+  }
+  .card.shake { animation: shake 0.34s ease; }
+  @keyframes shake {
+    0%, 100% { transform: translateX(0); }
+    20%, 60% { transform: translateX(-8px); }
+    40%, 80% { transform: translateX(8px); }
+  }
+  .logo {
+    width: 68px; height: 68px; border-radius: 16px;
+    box-shadow: 0 8px 24px rgba(56, 189, 248, 0.28);
+    border: 1px solid rgba(125, 211, 252, 0.35);
+  }
+  h1 {
+    margin: 0; font-size: 20px; font-weight: 800; letter-spacing: 0.14em;
+    color: #f8fafc;
+  }
+  .sub {
+    margin: -6px 0 2px; font-size: 12px; color: #94a3b8;
+  }
+  .pin-input {
+    width: 100%; padding: 13px 16px;
+    border-radius: 12px;
+    border: 1.5px solid rgba(148, 163, 184, 0.34);
+    background: rgba(2, 6, 18, 0.85);
+    color: #f8fafc;
+    font-size: 22px; font-weight: 700; letter-spacing: 0.35em; text-align: center;
+    outline: none;
+    transition: border-color 0.18s;
+  }
+  .pin-input:focus { border-color: #38bdf8; }
+  .remember-row {
+    width: 100%; display: flex; align-items: center; justify-content: center; gap: 9px;
+    font-size: 13px; color: #cbd5e1; cursor: pointer;
+  }
+  .remember-row input {
+    width: 18px; height: 18px; accent-color: #38bdf8; cursor: pointer;
+  }
+  .btn {
+    width: 100%; padding: 13px 18px;
+    border: 0; border-radius: 12px;
+    background: linear-gradient(135deg, #0284c7, #2563eb);
+    color: #ffffff;
+    font-size: 15px; font-weight: 800; letter-spacing: 0.12em;
+    cursor: pointer;
+    box-shadow: 0 8px 24px rgba(37, 99, 235, 0.38);
+    transition: transform 0.12s, opacity 0.18s;
+  }
+  .btn:active { transform: scale(0.97); }
+  .btn:disabled { opacity: 0.55; cursor: default; }
+  .status {
+    min-height: 18px; font-size: 12.5px; font-weight: 600; color: #7dd3fc;
+  }
+  .status.err { color: #f87171; }
+  .loader-wrap {
+    display: none; flex-direction: column; align-items: center; gap: 14px;
+  }
+  .loader-wrap.show { display: flex; }
+  .spinner {
+    width: 34px; height: 34px; border-radius: 50%;
+    border: 3px solid rgba(125, 211, 252, 0.2);
+    border-top-color: #38bdf8;
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+  <div id="gateCard" class="card">
+    <img class="logo" src="apple-touch-icon.png" alt="Project X" />
+    <h1>PROJECT X</h1>
+    <div id="gateSub" class="sub">Личный доступ · введите пароль</div>
+
+    <div id="loaderWrap" class="loader-wrap">
+      <div class="spinner"></div>
+      <div id="loaderTxt" class="status">Расшифровка и запуск...</div>
+    </div>
+
+    <form id="loginForm" style="width:100%;display:flex;flex-direction:column;gap:12px;">
+      <input id="pinInput" class="pin-input" type="password" inputmode="numeric" autocomplete="off" placeholder="••••" autofocus />
+      <label class="remember-row">
+        <input id="rememberChk" type="checkbox" checked />
+        <span>Запомнить на этом устройстве</span>
+      </label>
+      <button id="btnEnter" class="btn" type="submit">ВОЙТИ</button>
+      <div id="statusMsg" class="status"></div>
+    </form>
+  </div>
+
+<script>
+(() => {
+  const STORAGE_KEY = 'px_device_aes_key_v1';
+  const PAYLOAD_URL = './payload.bin?v=056';
+
+  const card = document.getElementById('gateCard');
+  const form = document.getElementById('loginForm');
+  const pinInput = document.getElementById('pinInput');
+  const rememberChk = document.getElementById('rememberChk');
+  const btnEnter = document.getElementById('btnEnter');
+  const statusMsg = document.getElementById('statusMsg');
+  const loaderWrap = document.getElementById('loaderWrap');
+  const loaderTxt = document.getElementById('loaderTxt');
+  const gateSub = document.getElementById('gateSub');
+
+  let cachedPayload = null;
+
+  function setStatus(txt, isErr = false) {
+    statusMsg.textContent = txt || '';
+    statusMsg.className = isErr ? 'status err' : 'status';
+  }
+  function showLoader(on, txt) {
+    form.style.display = on ? 'none' : 'flex';
+    gateSub.style.display = on ? 'none' : 'block';
+    loaderWrap.classList.toggle('show', on);
+    if (txt) loaderTxt.textContent = txt;
+  }
+  function shakeCard() {
+    card.classList.remove('shake');
+    void card.offsetWidth;
+    card.classList.add('shake');
+  }
+
+  function bytesToB64(u8) {
+    let s = '';
+    for (let i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]);
+    return btoa(s);
+  }
+  function b64ToBytes(b64) {
+    const bin = atob(b64);
+    const u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    return u8;
+  }
+
+  async function loadPayload() {
+    if (cachedPayload) return cachedPayload;
+    const res = await fetch(PAYLOAD_URL, { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const buf = new Uint8Array(await res.arrayBuffer());
+    if (buf.length < 52 || buf[0] !== 80 || buf[1] !== 88 || buf[2] !== 69 || buf[3] !== 49) {
+      throw new Error('Bad payload header');
+    }
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    const iters = dv.getUint32(4, false);
+    const salt = buf.slice(8, 24);
+    const iv = buf.slice(24, 36);
+    const ct = buf.slice(36);
+    cachedPayload = { iters, salt, iv, ct };
+    return cachedPayload;
+  }
+
+  async function deriveKeyFromPassword(password, salt, iters) {
+    const enc = new TextEncoder();
+    const baseKey = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt, iterations: iters, hash: 'SHA-256' },
+      baseKey,
+      { name: 'AES-GCM', length: 256 },
+      true,
+      ['decrypt']
+    );
+  }
+
+  async function decryptWithKey(aesKey, payload) {
+    const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: payload.iv }, aesKey, payload.ct);
+    return new TextDecoder('utf-8').decode(plainBuf);
+  }
+
+  function mountGame(html) {
+    document.open();
+    document.write(html);
+    document.close();
+  }
+
+  async function tryAutoLogin() {
+    let savedB64 = null;
+    try { savedB64 = localStorage.getItem(STORAGE_KEY); } catch (_) {}
+    if (!savedB64 || !window.crypto || !crypto.subtle) return;
+
+    showLoader(true, 'Авто-вход · загрузка Project X...');
+    try {
+      const payload = await loadPayload();
+      const rawKey = b64ToBytes(savedB64);
+      const aesKey = await crypto.subtle.importKey('raw', rawKey, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+      const html = await decryptWithKey(aesKey, payload);
+      mountGame(html);
+    } catch (_) {
+      try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+      showLoader(false);
+    }
+  }
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const pass = (pinInput.value || '').trim();
+    if (!pass) {
+      setStatus('Введите пароль', true);
+      shakeCard();
+      return;
+    }
+    if (!window.crypto || !crypto.subtle) {
+      setStatus('Откройте сайт по HTTPS (Safari)', true);
+      return;
+    }
+    btnEnter.disabled = true;
+    setStatus('Проверка пароля...');
+    try {
+      const payload = await loadPayload();
+      const aesKey = await deriveKeyFromPassword(pass, payload.salt, payload.iters);
+      const html = await decryptWithKey(aesKey, payload);
+      if (rememberChk.checked) {
+        try {
+          const raw = new Uint8Array(await crypto.subtle.exportKey('raw', aesKey));
+          localStorage.setItem(STORAGE_KEY, bytesToB64(raw));
+        } catch (_) {}
+      } else {
+        try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+      }
+      showLoader(true, 'Запуск Project X...');
+      mountGame(html);
+    } catch (_) {
+      btnEnter.disabled = false;
+      pinInput.value = '';
+      setStatus('Неверный пароль', true);
+      shakeCard();
+      pinInput.focus();
+    }
+  });
+
+  tryAutoLogin();
+})();
+</script>
+</body>
+</html>
