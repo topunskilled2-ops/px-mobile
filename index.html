@@ -124,8 +124,8 @@
 <script>
 (() => {
   const STORAGE_KEY = 'px_device_aes_key_v1';
-  const PAYLOAD_URL = './payload.bin?v=097';
-  const VER_STR = 'v0.9.7';
+  const PAYLOAD_URL = './payload.bin?v=097b';
+  const VER_STR = 'v0.9.7b';
   const EXPECTED_SIZE = 8158750;
   const CACHE_DB_NAME = 'px_payload_cache_v1';
   const STALL_TIMEOUT_MS = 120000;   // 2 мин без новых байт (пока качается — не прерывает!)
@@ -240,6 +240,7 @@
     }
     const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
     const iters = dv.getUint32(4, false);
+    if (iters < 1000 || iters > 2000000) throw new Error('Stale cache header — reload');
     const salt = buf.slice(8, 24);
     const iv = buf.slice(24, 36);
     const ct = buf.slice(36);
