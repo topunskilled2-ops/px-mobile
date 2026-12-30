@@ -107,6 +107,7 @@
     <div id="loaderWrap" class="loader-wrap">
       <div class="spinner"></div>
       <div id="loaderTxt" class="status">Расшифровка и запуск...</div>
+      <button id="btnCancelAuto" class="btn" type="button" style="display:none;padding:9px 14px;font-size:12px;background:rgba(30,41,59,0.9);border:1px solid rgba(148,163,184,0.35);">Ввести пароль вручную</button>
     </div>
 
     <form id="loginForm" style="width:100%;display:flex;flex-direction:column;gap:12px;">
@@ -123,35 +124,49 @@
 <script>
 (() => {
   const STORAGE_KEY = 'px_device_aes_key_v1';
-  const PAYLOAD_URL = './payload.bin?v=072';
+  const PAYLOAD_URL = './payload.bin?v=072b';
+  const VER_STR = 'v0.7.2';
 
   const card = document.getElementById('gateCard');
   const form = document.getElementById('loginForm');
   const pinInput = document.getElementById('pinInput');
   const rememberChk = document.getElementById('rememberChk');
   const btnEnter = document.getElementById('btnEnter');
+  const btnCancelAuto = document.getElementById('btnCancelAuto');
   const statusMsg = document.getElementById('statusMsg');
   const loaderWrap = document.getElementById('loaderWrap');
   const loaderTxt = document.getElementById('loaderTxt');
   const gateSub = document.getElementById('gateSub');
-  if (gateSub) gateSub.textContent = 'Личный доступ · v0.7.2';
+  if (gateSub) gateSub.textContent = 'Личный доступ · ' + VER_STR;
 
   let cachedPayload = null;
+  let activeAbort = null;
 
   function setStatus(txt, isErr = false) {
     statusMsg.textContent = txt || '';
     statusMsg.className = isErr ? 'status err' : 'status';
   }
-  function showLoader(on, txt) {
+  function showLoader(on, txt, allowCancel = false) {
     form.style.display = on ? 'none' : 'flex';
     gateSub.style.display = on ? 'none' : 'block';
     loaderWrap.classList.toggle('show', on);
+    if (btnCancelAuto) btnCancelAuto.style.display = (on && allowCancel) ? 'block' : 'none';
     if (txt) loaderTxt.textContent = txt;
   }
   function shakeCard() {
     card.classList.remove('shake');
     void card.offsetWidth;
     card.classList.add('shake');
+  }
+
+  if (btnCancelAuto) {
+    btnCancelAuto.addEventListener('click', () => {
+      if (activeAbort) { try { activeAbort.abort(); } catch (_) {} activeAbort = null; }
+      try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+      showLoader(false);
+      btnEnter.disabled = false;
+      setStatus('Введите пароль и нажмите ВОЙТИ');
+    });
   }
 
   function bytesToB64(u8) {
@@ -166,21 +181,56 @@
     return u8;
   }
 
-  async function loadPayload() {
+  async function loadPayload(onProgress) {
     if (cachedPayload) return cachedPayload;
-    const res = await fetch(PAYLOAD_URL, { cache: 'no-store' });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const buf = new Uint8Array(await res.arrayBuffer());
-    if (buf.length < 52 || buf[0] !== 80 || buf[1] !== 88 || buf[2] !== 69 || buf[3] !== 49) {
-      throw new Error('Bad payload header');
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    activeAbort = ctrl;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 35000) : null;
+    try {
+      const res = await fetch(PAYLOAD_URL, { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const total = Number(res.headers.get('content-length')) || 0;
+      let buf;
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        const chunks = [];
+        let got = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          got += value.byteLength;
+          if (onProgress) onProgress(got, total);
+        }
+        buf = new Uint8Array(got);
+        let off = 0;
+        for (const ch of chunks) { buf.set(ch, off); off += ch.byteLength; }
+      } else {
+        buf = new Uint8Array(await res.arrayBuffer());
+      }
+      if (buf.length < 52 || buf[0] !== 80 || buf[1] !== 88 || buf[2] !== 69 || buf[3] !== 49) {
+        throw new Error('Bad payload header (' + buf.length + ' B)');
+      }
+      const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+      const iters = dv.getUint32(4, false);
+      const salt = buf.slice(8, 24);
+      const iv = buf.slice(24, 36);
+      const ct = buf.slice(36);
+      cachedPayload = { iters, salt, iv, ct };
+      return cachedPayload;
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (activeAbort === ctrl) activeAbort = null;
     }
-    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-    const iters = dv.getUint32(4, false);
-    const salt = buf.slice(8, 24);
-    const iv = buf.slice(24, 36);
-    const ct = buf.slice(36);
-    cachedPayload = { iters, salt, iv, ct };
-    return cachedPayload;
+  }
+
+  function fmtProg(got, total) {
+    const mb = (got / 1048576).toFixed(1);
+    if (total > 0) {
+      const pct = Math.min(100, Math.round((got / total) * 100));
+      return `${VER_STR} · ${pct}% (${mb}/${(total / 1048576).toFixed(1)} МБ)`;
+    }
+    return `${VER_STR} · ${mb} МБ`;
   }
 
   async function deriveKeyFromPassword(password, salt, iters) {
@@ -211,23 +261,26 @@
     try { savedB64 = localStorage.getItem(STORAGE_KEY); } catch (_) {}
     if (!savedB64 || !window.crypto || !crypto.subtle) return;
 
-    showLoader(true, 'Авто-вход · загрузка v0.7.2...');
+    showLoader(true, 'Авто-вход · загрузка ' + VER_STR + '...', true);
     let payload;
     try {
-      payload = await loadPayload();
+      payload = await loadPayload((g, t) => { loaderTxt.textContent = 'Загрузка ' + fmtProg(g, t); });
     } catch (netErr) {
       showLoader(false);
-      setStatus('Сеть недоступна (' + (netErr && netErr.message ? netErr.message : 'ошибка') + ') — нажмите ВОЙТИ', true);
+      const msg = (netErr && netErr.name === 'AbortError') ? 'таймаут сети' : (netErr && netErr.message ? netErr.message : 'ошибка');
+      setStatus('Сеть недоступна (' + msg + ') — нажмите ВОЙТИ', true);
       return;
     }
+    loaderTxt.textContent = 'Расшифровка ' + VER_STR + '...';
     try {
       const rawKey = b64ToBytes(savedB64);
       const aesKey = await crypto.subtle.importKey('raw', rawKey, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
       const html = await decryptWithKey(aesKey, payload);
       mountGame(html);
-    } catch (_) {
+    } catch (decErr) {
       try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
       showLoader(false);
+      setStatus('Авто-вход сброшен — введите пароль 8800', true);
     }
   }
 
@@ -240,17 +293,18 @@
       return;
     }
     if (!window.crypto || !crypto.subtle) {
-      setStatus('Откройте сайт по HTTPS (Safari)', true);
+      setStatus('Откройте сайт по HTTPS в Safari', true);
       return;
     }
     btnEnter.disabled = true;
-    setStatus('Загрузка v0.7.2...');
+    setStatus('Загрузка ' + VER_STR + '...');
     let payload;
     try {
-      payload = await loadPayload();
+      payload = await loadPayload((g, t) => setStatus('Загрузка ' + fmtProg(g, t)));
     } catch (netErr) {
       btnEnter.disabled = false;
-      setStatus('Ошибка сети: ' + (netErr && netErr.message ? netErr.message : 'проверьте интернет'), true);
+      const msg = (netErr && netErr.name === 'AbortError') ? 'таймаут загрузки' : (netErr && netErr.message ? netErr.message : 'проверьте интернет');
+      setStatus('Ошибка сети: ' + msg, true);
       shakeCard();
       return;
     }
@@ -266,7 +320,7 @@
       } else {
         try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
       }
-      showLoader(true, 'Запуск Project X v0.7.2...');
+      showLoader(true, 'Запуск Project X ' + VER_STR + '...');
       mountGame(html);
     } catch (_) {
       btnEnter.disabled = false;
