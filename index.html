@@ -123,7 +123,7 @@
 <script>
 (() => {
   const STORAGE_KEY = 'px_device_aes_key_v1';
-  const PAYLOAD_URL = './payload.bin?v=062';
+  const PAYLOAD_URL = './payload.bin?v=072';
 
   const card = document.getElementById('gateCard');
   const form = document.getElementById('loginForm');
@@ -134,7 +134,7 @@
   const loaderWrap = document.getElementById('loaderWrap');
   const loaderTxt = document.getElementById('loaderTxt');
   const gateSub = document.getElementById('gateSub');
-  if (gateSub) gateSub.textContent = 'Личный доступ · v0.6.2';
+  if (gateSub) gateSub.textContent = 'Личный доступ · v0.7.2';
 
   let cachedPayload = null;
 
@@ -211,7 +211,7 @@
     try { savedB64 = localStorage.getItem(STORAGE_KEY); } catch (_) {}
     if (!savedB64 || !window.crypto || !crypto.subtle) return;
 
-    showLoader(true, 'Авто-вход · загрузка v0.6.2...');
+    showLoader(true, 'Авто-вход · загрузка v0.7.2...');
     let payload;
     try {
       payload = await loadPayload();
@@ -244,7 +244,7 @@
       return;
     }
     btnEnter.disabled = true;
-    setStatus('Загрузка v0.6.2...');
+    setStatus('Загрузка v0.7.2...');
     let payload;
     try {
       payload = await loadPayload();
@@ -266,7 +266,7 @@
       } else {
         try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
       }
-      showLoader(true, 'Запуск Project X v0.6.2...');
+      showLoader(true, 'Запуск Project X v0.7.2...');
       mountGame(html);
     } catch (_) {
       btnEnter.disabled = false;
