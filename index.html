@@ -124,8 +124,9 @@
 <script>
 (() => {
   const STORAGE_KEY = 'px_device_aes_key_v1';
-  const PAYLOAD_URL = './payload.bin?v=094';
+  const PAYLOAD_URL = './payload.bin?v=094b';
   const VER_STR = 'v0.9.4';
+  const EXPECTED_SIZE = 8132888;
   const CACHE_DB_NAME = 'px_payload_cache_v1';
   const STALL_TIMEOUT_MS = 120000;   // 2 мин без новых байт (пока качается — не прерывает!)
   const MAX_TOTAL_MS = 1200000;      // до 20 минут на очень медленной сети
@@ -225,7 +226,6 @@
       try {
         const tx = db.transaction('blobs', 'readwrite');
         const store = tx.objectStore('blobs');
-        // Keep only the current version to save device storage
         store.clear();
         store.put(u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength), ver);
         tx.oncomplete = () => resolve();
@@ -253,7 +253,7 @@
     // 1. Instant local device cache hit (saves 8 MB re-download on slow mobile internet!)
     try {
       const localBuf = await readCachedPayloadBuf(VER_STR);
-      if (localBuf && localBuf.length >= 52) {
+      if (localBuf && localBuf.length >= 52 && (!EXPECTED_SIZE || localBuf.length === EXPECTED_SIZE)) {
         const parsed = parsePayloadBuf(localBuf);
         cachedPayload = parsed;
         if (onProgress) onProgress(localBuf.length, localBuf.length, 0, 'кэш');
@@ -261,12 +261,23 @@
       }
     } catch (_) {}
 
-    // 2. Network download with stall-based timeout + HTTP Range auto-resume on drops
+    // 2. Network download with stall-based timeout + safe HTTP Range auto-resume (immune to gzip Content-Length & HTTP 416!)
     const chunks = [];
     let got = 0;
-    let total = 0;
+    let total = EXPECTED_SIZE || 0;
+    let allowRange = true;
     const startedAt = Date.now();
     let lastErr = null;
+
+    function assembleAndFinalize() {
+      const buf = new Uint8Array(got);
+      let off = 0;
+      for (const ch of chunks) { buf.set(ch, off); off += ch.byteLength; }
+      const parsed = parsePayloadBuf(buf);
+      cachedPayload = parsed;
+      saveCachedPayloadBuf(VER_STR, buf).catch(() => {});
+      return cachedPayload;
+    }
 
     for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
       if (userCancelled) throw new DOMException('Cancelled', 'AbortError');
@@ -283,7 +294,7 @@
 
       try {
         const headers = {};
-        const useRange = got > 0 && total > 0 && got < total;
+        const useRange = allowRange && got > 0 && total > 0 && got < total && attempt < MAX_RETRIES;
         if (useRange) headers['Range'] = `bytes=${got}-`;
 
         const res = await fetch(PAYLOAD_URL, {
@@ -291,6 +302,18 @@
           headers,
           signal: ctrl ? ctrl.signal : undefined,
         });
+
+        // HTTP 416 means requested Range >= actual file size:
+        // If we already have the complete payload, finalize immediately; otherwise restart cleanly without Range!
+        if (res.status === 416) {
+          if (got >= 52 && (!EXPECTED_SIZE || got === EXPECTED_SIZE)) {
+            return assembleAndFinalize();
+          }
+          chunks.length = 0;
+          got = 0;
+          allowRange = false;
+          throw new Error('Повтор полной загрузки...');
+        }
         if (!res.ok && res.status !== 206) throw new Error('HTTP ' + res.status);
 
         // If server ignored Range and sent full 200 response, reset buffer cleanly
@@ -298,13 +321,17 @@
           chunks.length = 0;
           got = 0;
         }
+        // Only trust Content-Length when response is NOT transfer-encoded (gzip on encrypted .bin inflates Content-Length!)
+        const isEncoded = !!(res.headers.get('content-encoding') || '').trim();
         const cl = Number(res.headers.get('content-length')) || 0;
-        if (res.status === 206) {
+        if (EXPECTED_SIZE > 0) {
+          total = EXPECTED_SIZE;
+        } else if (res.status === 206) {
           const cr = res.headers.get('content-range') || '';
           const m = cr.match(/\/(\d+)$/);
           if (m) total = Number(m[1]) || total;
-          else if (!total && cl > 0) total = got + cl;
-        } else if (cl > 0) {
+          else if (!isEncoded && !total && cl > 0) total = got + cl;
+        } else if (!isEncoded && cl > 0) {
           total = cl;
         }
 
@@ -333,23 +360,24 @@
           if (onProgress) onProgress(got, total || got, 0, '');
         }
 
-        // Check if download completed fully
-        if (total > 0 && got < total) {
-          throw new Error(`Обрыв на ${Math.round((got / total) * 100)}%`);
+        // Verify completeness against true raw EXPECTED_SIZE (never against gzipped Content-Length!)
+        if (EXPECTED_SIZE > 0 && got < EXPECTED_SIZE) {
+          throw new Error(`Обрыв на ${Math.round((got / EXPECTED_SIZE) * 100)}%`);
+        }
+        if (EXPECTED_SIZE > 0 && got > EXPECTED_SIZE) {
+          // Safety reset if a proxy duplicated bytes across retries
+          chunks.length = 0;
+          got = 0;
+          allowRange = false;
+          throw new Error('Сбой склейки, качаю заново...');
         }
 
-        const buf = new Uint8Array(got);
-        let off = 0;
-        for (const ch of chunks) { buf.set(ch, off); off += ch.byteLength; }
-        const parsed = parsePayloadBuf(buf);
-        cachedPayload = parsed;
-        saveCachedPayloadBuf(VER_STR, buf).catch(() => {});
-        return cachedPayload;
+        return assembleAndFinalize();
       } catch (err) {
         lastErr = err;
         if (userCancelled) throw err;
         if (attempt < MAX_RETRIES) {
-          const waitSec = Math.min(4, attempt);
+          const waitSec = Math.min(3, attempt);
           if (onProgress) onProgress(got, total, 0, `повтор через ${waitSec}с (${attempt}/${MAX_RETRIES})...`);
           await new Promise(r => setTimeout(r, waitSec * 1000));
         }
